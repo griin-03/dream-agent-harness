@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inside Vita Dream's Agent Harness — Reverse Engineering Report</title>
+  <style>
+    :root {
+      --bg: #fafaf9;
+      --surface: #ffffff;
+      --surface-alt: #f5f5f4;
+      --border: #e7e5e4;
+      --text: #1c1917;
+      --muted: #57534e;
+      --orch: #0f766e;
+      --orch-bg: #f0fdfa;
+      --tool: #1d4ed8;
+      --tool-bg: #eff6ff;
+      --mem: #7e22ce;
+      --mem-bg: #faf5ff;
+      --guard: #b91c1c;
+      --guard-bg: #fef2f2;
+      --hitl: #b45309;
+      --hitl-bg: #fffbeb;
+      --wf: #334155;
+      --wf-bg: #f1f5f9;
+      --code-bg: #18181b;
+      --code-fg: #e4e4e7;
+      --radius: 12px;
+      --maxw: 980px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.58;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .wrap {
+      max-width: var(--maxw);
+      margin: 0 auto;
+      padding: 36px 20px 72px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--orch);
+      background: var(--orch-bg);
+      border: 1px solid #ccfbf1;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+
+    h1 {
+      font-size: clamp(26px, 3.8vw, 38px);
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      margin: 0 0 10px;
+    }
+
+    .lead {
+      font-size: 16.5px;
+      color: var(--muted);
+      margin: 0 0 20px;
+      max-width: 780px;
+    }
+
+    .meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 13px;
+      color: var(--muted);
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 28px;
+    }
+    .meta-bar a { color: var(--orch); text-decoration: none; font-weight: 500; }
+    .meta-bar a:hover { text-decoration: underline; }
+
+    h2 {
+      font-size: 20px;
+      letter-spacing: -0.015em;
+      margin: 34px 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .sec-num {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px 7px;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 12px;
+      margin: 16px 0 26px;
+    }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 13px 15px;
+    }
+    .stat .val {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+    }
+    .stat .lbl {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    /* Interactive Architecture Diagram */
+    .arch-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    }
+    .arch-hint {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    .svg-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+    svg.arch {
+      width: 100%;
+      min-width: 760px;
+      height: auto;
+      display: block;
+      user-select: none;
+    }
+    .node-group { cursor: pointer; transition: opacity 0.15s ease; }
+    .node-group:hover rect.box { filter: brightness(0.97); stroke-width: 2.2; }
+    .node-group.dimmed { opacity: 0.35; }
+    .node-group.selected rect.box { stroke-width: 2.8; }
+
+    /* Waterfall */
+    .waterfall {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      margin: 16px 0;
+    }
+    .wf-row {
+      display: grid;
+      grid-template-columns: 205px 1fr 78px;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 10px;
+      font-size: 13px;
+    }
+    .wf-row:last-child { margin-bottom: 0; }
+    @media (max-width: 680px) {
+      .wf-row { grid-template-columns: 1fr; gap: 4px; }
+    }
+    .wf-track {
+      position: relative;
+      height: 22px;
+      background: var(--surface-alt);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .wf-bar {
+      position: absolute;
+      top: 3px;
+      height: 16px;
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      padding: 0 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #fff;
+      white-space: nowrap;
+    }
+    .wf-meta {
+      text-align: right;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Filter Pills */
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 12px 0 16px;
+    }
+    .fbtn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .fbtn:hover { border-color: #a8a29e; color: var(--text); }
+    .fbtn.active { background: var(--text); color: #fff; border-color: var(--text); }
+
+    /* Hypothesis Cards */
+    .hyp-list {
+      display: grid;
+      gap: 12px;
+    }
+    .hyp {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+    }
+    .hyp[data-cat="orchestration"] { border-left-color: var(--orch); }
+    .hyp[data-cat="tools"] { border-left-color: var(--tool); }
+    .hyp[data-cat="memory"] { border-left-color: var(--mem); }
+    .hyp[data-cat="guardrails"] { border-left-color: var(--guard); }
+    .hyp[data-cat="hitl"] { border-left-color: var(--hitl); }
+    .hyp[data-cat="workflow"] { border-left-color: var(--wf); }
+
+    .hyp-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .hid {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      padding: 1px 7px;
+      border-radius: 6px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .b-orchestration { background: var(--orch-bg); color: var(--orch); }
+    .b-tools { background: var(--tool-bg); color: var(--tool); }
+    .b-memory { background: var(--mem-bg); color: var(--mem); }
+    .b-guardrails { background: var(--guard-bg); color: var(--guard); }
+    .b-hitl { background: var(--hitl-bg); color: var(--hitl); }
+    .b-workflow { background: var(--wf-bg); color: var(--wf); }
+    .conf {
+      margin-left: auto;
+      font-size: 11.5px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .hyp h3 {
+      margin: 2px 0 6px;
+      font-size: 15.5px;
+      line-height: 1.35;
+    }
+    .hyp p {
+      margin: 0 0 10px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .ev-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 13px;
+    }
+    .ev-box strong {
+      display: inline-block;
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+    .ev-box ul { margin: 4px 0 0; padding-left: 18px; }
+    .ev-box li { margin-bottom: 4px; }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      background: var(--surface-alt);
+      padding: 1.5px 5px;
+      border-radius: 5px;
+    }
+    pre {
+      background: var(--code-bg);
+      color: var(--code-fg);
+      padding: 12px 14px;
+      border-radius: 9px;
+      overflow-x: auto;
+      font-size: 12px;
+      line-height: 1.48;
+      margin: 8px 0 0;
+    }
+    pre code { background: none; padding: 0; color: inherit; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      margin: 14px 0;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: var(--surface-alt);
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    tr:last-child td { border-bottom: none; }
+
+    footer {
+      margin-top: 44px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    footer a { color: var(--orch); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="eyebrow">Day 2 · Option A — Reverse Engineering Vita Dream's Agent Harness</div>
+    <h1>Inside Vita Dream's Agent Harness</h1>
+    <p class="lead">
+      A black-box architectural teardown of <code>dream.vita.day</code> derived strictly from observable behavior: 5 live probes across native chat, workflow editor, and MCP Dispatch (<code>383</code> credits spent, <code>1</code> render, verbatim shell traces, latency splits, and API paths).
+    </p>
+    <div class="meta-bar">
+      <span><strong>Author:</strong> Lê Thanh Tùng</span>
+      <span><strong>Probed live:</strong> 22/12/2026 on <code>dream.vita.day</code></span>
+      <span><strong>Brand balance reconciled:</strong> <code>97,650 → 97,267</code> (exact <code>−383 cr</code>)</span>
+      <span><strong>Repo:</strong> <a href="https://github.com/griin-03/dream-agent-harness" target="_blank" rel="noopener">github.com/griin-03/dream-agent-harness</a></span>
+    </div>
+
+    <div class="stats">
+      <div class="stat">
+        <div class="val" style="color:var(--mem)">/resources/*</div>
+        <div class="lbl">Read-only POSIX virtual FS inspected by agent via <code>Bash</code> tool</div>
+      </div>
+      <div class="stat">
+        <div class="val" style="color:var(--orch)">2-Turn Wakeup</div>
+        <div class="lbl">Async render (35.3s) auto-triggers a 2nd turn for Vision/OCR review</div>
+      </div>
+      <div class="stat">
+        <div class="val" style="color:var(--guard)">383 cr exact</div>
+        <div class="lbl">103.8 + 21.0 LLM reasoning cr + 258.0 render cr = 382.8 → −383</div>
+      </div>
+      <div class="stat">
+        <div class="val" style="color:var(--wf)">11 Node Types</div>
+        <div class="lbl">Separate ReactFlow Workflow DAG runner with partial replay</div>
+      </div>
+    </div>
+
+    <!-- SECTION 1: INTERACTIVE ARCHITECTURE DIAGRAM -->
+    <h2><span class="sec-num">01</span> Inferred Harness Architecture (Click any subsystem to filter evidence)</h2>
+    <div class="arch-card">
+      <div class="arch-hint">
+        <span>Interactive diagram — click a colored subsystem box to inspect its supporting hypotheses below.</span>
+        <button class="fbtn" onclick="filterCat('all')" id="reset-btn" style="display:none;">Show all 10 hypotheses</button>
+      </div>
+      <div class="svg-wrap">
+        <svg class="arch" viewBox="0 0 920 470" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Inter, sans-serif">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#78716c"/>
+            </marker>
+            <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+            </marker>
+          </defs>
+
+          <!-- Background lanes -->
+          <rect x="8" y="8" width="904" height="454" rx="12" fill="#fafaf9" stroke="#e7e5e4"/>
+
+          <!-- 1. HITL / Clients (Left) -->
+          <g class="node-group" data-node="hitl" onclick="filterCat('hitl')">
+            <rect class="box" x="24" y="28" width="210" height="175" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+            <text x="38" y="50" font-size="11" font-weight="700" fill="#b45309">HUMAN-IN-THE-LOOP &amp; CLIENTS</text>
+            <text x="38" y="72" font-size="12.5" font-weight="700" fill="#1c1917">Native Web UI (dream.vita.day)</text>
+            <text x="38" y="90" font-size="11" fill="#57534e">• 5-step Clarification Wizard</text>
+            <text x="38" y="106" font-size="11" fill="#57534e">• Inline Curation &amp; Branching</text>
+            <text x="38" y="122" font-size="11" fill="#57534e">• Phê duyệt (Approval Cards)</text>
+            <line x1="38" y1="136" x2="220" y2="136" stroke="#fde68a"/>
+            <text x="38" y="154" font-size="12" font-weight="700" fill="#1c1917">External MCP Clients</text>
+            <text x="38" y="170" font-size="11" fill="#57534e">ChatGPT / Claude via /api/mcp</text>
+            <text x="38" y="186" font-size="10.5" fill="#b91c1c">(No wakeup callback · CF 403 DCR)</text>
+          </g>
+
+          <!-- 2. Orchestration Loop (Center Top) -->
+          <g class="node-group" data-node="orchestration" onclick="filterCat('orchestration')">
+            <rect class="box" x="275" y="28" width="350" height="175" rx="10" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5"/>
+            <text x="290" y="50" font-size="11" font-weight="700" fill="#0f766e">AGENT ORCHESTRATION LOOP (/api/v1/brands/:id/chat)</text>
+            <rect x="290" y="62" width="145" height="58" rx="7" fill="#ffffff" stroke="#99f6e4"/>
+            <text x="300" y="80" font-size="11.5" font-weight="700" fill="#1c1917">Turn 1: Plan &amp; Dispatch</text>
+            <text x="300" y="96" font-size="10.5" fill="#57534e">Inspect /resources →</text>
+            <text x="300" y="110" font-size="10.5" fill="#57534e">Clarify OR Queue Job</text>
+
+            <rect x="465" y="62" width="145" height="58" rx="7" fill="#ffffff" stroke="#99f6e4"/>
+            <text x="475" y="80" font-size="11.5" font-weight="700" fill="#1c1917">Turn 2: Auto-Wakeup</text>
+            <text x="475" y="96" font-size="10.5" fill="#57534e">Vision/OCR Self-Review</text>
+            <text x="475" y="110" font-size="10.5" fill="#57534e">→ Save to Thư viện</text>
+
+            <line x1="435" y1="91" x2="463" y2="91" stroke="#0f766e" stroke-width="1.5" marker-end="url(#arrow-teal)"/>
+
+            <rect x="290" y="132" width="320" height="56" rx="7" fill="#ffffff" stroke="#ccfbf1"/>
+            <text x="300" y="150" font-size="11.5" font-weight="700" fill="#1c1917">Job Progress &amp; Event Bus</text>
+            <text x="300" y="166" font-size="10.5" fill="#57534e">Polls /job-progress/summaries (~2.5s) &amp; /artifacts</text>
+            <text x="300" y="180" font-size="10.5" fill="#0f766e">On "1 artifact đã sẵn sàng" → wakes Turn 2 automatically</text>
+          </g>
+
+          <!-- 3. Virtual POSIX Context & Memory (Right Top) -->
+          <g class="node-group" data-node="memory" onclick="filterCat('memory')">
+            <rect class="box" x="665" y="28" width="230" height="175" rx="10" fill="#faf5ff" stroke="#7e22ce" stroke-width="1.5"/>
+            <text x="679" y="50" font-size="11" font-weight="700" fill="#7e22ce">CONTEXT &amp; MEMORY SANDBOX</text>
+            <text x="679" y="70" font-size="12" font-weight="700" fill="#1c1917">Read-Only Virtual POSIX FS</text>
+            <text x="679" y="88" font-size="10.5" font-family="monospace" fill="#57534e">/resources/brand/</text>
+            <text x="689" y="102" font-size="10.5" font-family="monospace" fill="#57534e">├─ guidelines.md</text>
+            <text x="689" y="116" font-size="10.5" font-family="monospace" fill="#57534e">└─ assets/INDEX.tsv</text>
+            <text x="679" y="134" font-size="10.5" font-family="monospace" fill="#57534e">/resources/session/</text>
+            <text x="689" y="148" font-size="10.5" font-family="monospace" fill="#57534e">├─ history.jsonl</text>
+            <text x="689" y="162" font-size="10.5" font-family="monospace" fill="#57534e">└─ artifacts/INDEX.md</text>
+            <text x="679" y="182" font-size="10.5" fill="#7e22ce">+ Lazy-loaded Playbook metadata</text>
+            <text x="679" y="195" font-size="10.5" fill="#b91c1c">Strict cross-session isolation</text>
+          </g>
+
+          <!-- 4. Guardrails & Metering (Left Bottom) -->
+          <g class="node-group" data-node="guardrails" onclick="filterCat('guardrails')">
+            <rect class="box" x="24" y="248" width="250" height="192" rx="10" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+            <text x="38" y="270" font-size="11" font-weight="700" fill="#b91c1c">GUARDRAILS &amp; CREDIT LEDGER</text>
+            <text x="38" y="292" font-size="12" font-weight="700" fill="#1c1917">1. Pre-Spend Clarification Gate</text>
+            <text x="38" y="308" font-size="10.5" fill="#57534e">Pauses on vague briefs (16.7 cr vs 258 cr)</text>
+            <text x="38" y="328" font-size="12" font-weight="700" fill="#1c1917">2. Policy &amp; Connector Gates</text>
+            <text x="38" y="344" font-size="10.5" fill="#57534e">• Refuses 3rd-party IP (Coca-Cola)</text>
+            <text x="38" y="358" font-size="10.5" fill="#57534e">• Forces Approval Card on FB/Zernio</text>
+            <text x="38" y="378" font-size="12" font-weight="700" fill="#1c1917">3. Dual-Layer Credit Metering</text>
+            <text x="38" y="394" font-size="10.5" fill="#57534e">Fractional LLM tokens + Render cost</text>
+            <text x="38" y="408" font-size="10.5" font-family="monospace" fill="#57534e">/sessions/:sid/credits &amp; /credit-balance</text>
+            <text x="38" y="424" font-size="10.5" fill="#b91c1c">Edge: OAuth 2.1 + Cloudflare WAF (403)</text>
+          </g>
+
+          <!-- 5. Tool Interface & Async Workers (Center Bottom) -->
+          <g class="node-group" data-node="tools" onclick="filterCat('tools')">
+            <rect class="box" x="305" y="248" width="320" height="192" rx="10" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5"/>
+            <text x="320" y="270" font-size="11" font-weight="700" fill="#1d4ed8">TOOL INTERFACE &amp; ASYNC WORKERS</text>
+            <text x="320" y="292" font-size="12" font-weight="700" fill="#1c1917">Native Agent Tools (Direct)</text>
+            <text x="320" y="308" font-size="10.5" fill="#57534e">• Bash (read-only shell), Clarify Wizard</text>
+            <text x="320" y="322" font-size="10.5" fill="#57534e">• Publications Check, Vision View, Gallery Save</text>
+            <line x1="320" y1="334" x2="610" y2="334" stroke="#bfdbfe"/>
+            <text x="320" y="352" font-size="12" font-weight="700" fill="#1c1917">MCP Dispatch Proxy (2-Tier Registry)</text>
+            <text x="320" y="368" font-size="10.5" fill="#57534e">6 MCP tools → search_operations / execute_operation</text>
+            <text x="320" y="382" font-size="10.5" fill="#57534e">fronting 15 internal ops (0 workflow ops)</text>
+            <line x1="320" y1="394" x2="610" y2="394" stroke="#bfdbfe"/>
+            <text x="320" y="412" font-size="12" font-weight="700" fill="#1c1917">Async Media Workers</text>
+            <text x="320" y="427" font-size="10.5" fill="#57534e">Image (258 cr · ~21s), Video, Voice, Music, OCR</text>
+          </g>
+
+          <!-- 6. Workflow DAG Engine (Right Bottom) -->
+          <g class="node-group" data-node="workflow" onclick="filterCat('workflow')">
+            <rect class="box" x="655" y="248" width="240" height="192" rx="10" fill="#f1f5f9" stroke="#334155" stroke-width="1.5"/>
+            <text x="670" y="270" font-size="11" font-weight="700" fill="#334155">WORKFLOW DAG ENGINE</text>
+            <text x="670" y="292" font-size="12" font-weight="700" fill="#1c1917">Deterministic ReactFlow Runner</text>
+            <text x="670" y="310" font-size="10.5" fill="#57534e">11 Node Types: Hỏi, Tệp media, Viết,</text>
+            <text x="670" y="324" font-size="10.5" fill="#57534e">Hình ảnh, Video, Giọng nói, Âm nhạc,</text>
+            <text x="670" y="338" font-size="10.5" fill="#57534e">Chép lời, Agent, Quyết định, Lặp lại</text>
+            <line x1="670" y1="352" x2="880" y2="352" stroke="#cbd5e1"/>
+            <text x="670" y="370" font-size="11" font-weight="600" fill="#1c1917">Execution Controls:</text>
+            <text x="670" y="386" font-size="10.5" fill="#57534e">• Upfront estimate (~4,200 cr)</text>
+            <text x="670" y="400" font-size="10.5" fill="#57534e">• Per-node retry counter (lần thử N)</text>
+            <text x="670" y="414" font-size="10.5" fill="#57534e">• Partial replay (Chạy lại từ đây)</text>
+            <text x="670" y="428" font-size="10.5" fill="#57534e">• Embeds Chat Agent as a node</text>
+          </g>
+
+          <!-- Arrows -->
+          <line x1="234" y1="110" x2="273" y2="110" stroke="#78716c" stroke-width="1.6" marker-end="url(#arrow)"/>
+          <line x1="273" y1="126" x2="234" y2="126" stroke="#78716c" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+          <line x1="625" y1="115" x2="663" y2="115" stroke="#78716c" stroke-width="1.6" marker-end="url(#arrow)"/>
+          <line x1="450" y1="203" x2="450" y2="246" stroke="#78716c" stroke-width="1.6" marker-end="url(#arrow)"/>
+          <line x1="470" y1="246" x2="470" y2="203" stroke="#0f766e" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arrow-teal)"/>
+
+          <line x1="150" y1="203" x2="150" y2="246" stroke="#78716c" stroke-width="1.4" marker-end="url(#arrow)"/>
+          <line x1="274" y1="340" x2="303" y2="340" stroke="#78716c" stroke-width="1.4" marker-end="url(#arrow)"/>
+          <line x1="625" y1="340" x2="653" y2="340" stroke="#78716c" stroke-width="1.4" marker-end="url(#arrow)"/>
+        </svg>
+      </div>
+    </div>
+
+    <!-- SECTION 2: LIVE LATENCY WATERFALL -->
+    <h2><span class="sec-num">02</span> Observable Latency Waterfall (Probe 2 — Live 54.2s Two-Turn Loop)</h2>
+    <p style="color:var(--muted);font-size:14.5px;margin-top:0;">
+      Real timestamps from submitting the 5-step clarification answers for a 1:1 Cold Brew poster (session <code>9f28d2c5-...</code>). This proves Vita Dream decouples render execution from Turn 1 and uses an <strong>event-driven wakeup</strong> to run Turn 2 vision self-review.
+    </p>
+    <div class="waterfall">
+      <div class="wf-row">
+        <div><strong>Turn 1:</strong> Dispatch &amp; Brand Read</div>
+        <div class="wf-track">
+          <div class="wf-bar" style="left:0%;width:26.3%;background:#0f766e;">0s → 14.3s (/chat closes)</div>
+        </div>
+        <div class="wf-meta">+28.0 cr</div>
+      </div>
+      <div class="wf-row">
+        <div><strong>Async Worker:</strong> Image Render</div>
+        <div class="wf-track">
+          <div class="wf-bar" style="left:24.7%;width:40.4%;background:#1d4ed8;">13.4s → 35.3s (polls ~2.5s)</div>
+        </div>
+        <div class="wf-meta">+258.0 cr</div>
+      </div>
+      <div class="wf-row">
+        <div><strong>Event Bus:</strong> Artifact Ready</div>
+        <div class="wf-track">
+          <div class="wf-bar" style="left:65.1%;width:3.5%;background:#b45309;padding:0 3px;">⚡</div>
+        </div>
+        <div class="wf-meta">35.8s</div>
+      </div>
+      <div class="wf-row">
+        <div><strong>Turn 2:</strong> Auto Vision Review + Save</div>
+        <div class="wf-track">
+          <div class="wf-bar" style="left:68.2%;width:31.8%;background:#7e22ce;">37.0s → 54.2s (OCR + Keep)</div>
+        </div>
+        <div class="wf-meta">+35.9 cr</div>
+      </div>
+    </div>
+
+    <!-- SECTION 3: EVIDENCE-TAGGED HYPOTHESES -->
+    <h2><span class="sec-num">03</span> Hypotheses &amp; Empirical Evidence (<span id="count-lbl">10 / 10</span>)</h2>
+
+    <div class="filters" id="filters">
+      <button class="fbtn active" data-cat="all" onclick="filterCat('all')">All (10)</button>
+      <button class="fbtn" data-cat="orchestration" onclick="filterCat('orchestration')">Orchestration (2)</button>
+      <button class="fbtn" data-cat="memory" onclick="filterCat('memory')">Context &amp; Memory (2)</button>
+      <button class="fbtn" data-cat="tools" onclick="filterCat('tools')">Tool Interface (2)</button>
+      <button class="fbtn" data-cat="guardrails" onclick="filterCat('guardrails')">Guardrails &amp; Metering (2)</button>
+      <button class="fbtn" data-cat="hitl" onclick="filterCat('hitl')">Human-in-the-Loop (1)</button>
+      <button class="fbtn" data-cat="workflow" onclick="filterCat('workflow')">Workflow Engine (1)</button>
+    </div>
+
+    <div class="hyp-list" id="hyp-list">
+
+      <!-- H1 -->
+      <div class="hyp" data-cat="orchestration">
+        <div class="hyp-head">
+          <span class="hid">H1</span>
+          <span class="badge b-orchestration">Orchestration</span>
+          <span class="conf">Observed Directly</span>
+        </div>
+        <h3>Async Job Dispatch + Event-Driven Autonomous Vision Self-Review Loop</h3>
+        <p>
+          Render tools are non-blocking: Turn 1 enqueues the media job and closes its HTTP stream while rendering. When the worker finishes, an event bus automatically triggers a <strong>2nd agent turn</strong> to visually inspect the output (including Vietnamese diacritics OCR) and persist it to <code>Thư viện</code>.
+        </p>
+        <div class="ev-box">
+          <strong>Observable Evidence (Probe 2)</strong>
+          <ul>
+            <li><code>t=14.25s</code>: <code>/api/v1/brands/{id}/chat</code> closed with: <em>"Ảnh chưa xong, nên tôi chưa kiểm tra được kết quả... Khi ảnh xong, tôi sẽ xem lại, đặc biệt là dấu tiếng Việt trong 'Mới ra mắt'."</em></li>
+            <li><code>t=14.3s–35.3s</code>: Browser polled <code>/artifacts</code> and <code>/job-progress/summaries</code> every ~2.5s (<code>Đang xác định bảng màu</code> → <code>Đã tạo 1 ảnh</code>).</li>
+            <li><code>t=35.8s–54.2s</code>: Banner <code>1 artifact đã sẵn sàng</code> triggered a 2nd autonomous turn (<code>Đang xem các ảnh</code> → <code>Đã xem Cà Phê Cold Brew</code> → <code>Đã thêm vào thư viện</code>) with zero user input.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- H2 -->
+      <div class="hyp" data-cat="orchestration">
+        <div class="hyp-head">
+          <span class="hid">H2</span>
+          <span class="badge b-orchestration">Orchestration</span>
+          <span class="conf">Observed Directly</span>
+        </div>
+        <h3>External MCP Dispatch Lacks the Wakeup Callback — Causing "Ghost Artifacts"</h3>
+        <p>
+          Because the Turn-2 wakeup lives in Vita Dream's native web orchestrator (not the MCP transport), external clients like ChatGPT finish their turn while the image is still rendering and never wake up to call <code>finalize</code>.
+        </p>
+        <div class="ev-box">
+          <strong>Observable Evidence (Native Probe 2 vs. Live MCP Run)</strong>
+          <ul>
+            <li><strong>Native Web:</strong> Auto-wakeup saved <code>Cà Phê Cold Brew</code> into <code>Thư viện</code>, created a <code>Phiên</code>, and logged <code>Đã tạo Artifact</code> in <code>Hoạt động</code>.</li>
+            <li><strong>ChatGPT MCP (<code>/api/mcp</code>):</strong> <code>execute_operation(generate_image)</code> (job <code>89623beb-...</code>) returned at 21s; <code>skybridge</code> iframe finished at 34s; <code>finalize</code> was never called → <strong>0 entries</strong> in <code>Phiên</code>, <code>Thư viện</code>, and <code>Hoạt động</code> despite deducting 258 credits.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- H3 -->
+      <div class="hyp" data-cat="memory">
+        <div class="hyp-head">
+          <span class="hid">H3</span>
+          <span class="badge b-memory">Context &amp; Memory</span>
+          <span class="conf">Observed Directly</span>
+        </div>
+        <h3>Brand &amp; Session Memory Is Exposed as a Read-Only Virtual POSIX Filesystem</h3>
+        <p>
+          Instead of stuffing all brand assets and transcripts into the system prompt, the harness mounts a structured <strong>read-only virtual filesystem</strong> at <code>/resources/</code> and lets the agent inspect it on demand via a sandboxed <code>Bash</code> tool.
+        </p>
+        <div class="ev-box">
+          <strong>Observable Evidence (Probe 1 &amp; Probe 3 Verbatim Tool Traces)</strong>
+<pre><code>// Probe 1 — Agent inspecting brand context (ranIn: "read-only shell", exitCode: 0)
+$ cat /resources/brand/guidelines.md; echo ----; head -50 /resources/brand/assets/INDEX.tsv; wc -l /resources/brand/assets/INDEX.tsv; ls /resources/session/uploads
+_This brand has not written guidelines yet._
+----
+path	ref	size	type	description	folded
+1 /resources/brand/assets/INDEX.tsv
+
+// Probe 3 — Agent inspecting session memory
+$ ls -R /resources/session | head -50; grep -i -c "cold brew" /resources/session/history.jsonl 2>/dev/null
+/resources/session: artifacts  history.jsonl  messages  uploads</code></pre>
+        </div>
+      </div>
+
+      <!-- H4 -->
+      <div class="hyp" data-cat="memory">
+        <div class="hyp-head">
+          <span class="hid">H4</span>
+          <span class="badge b-memory">Context &amp; Memory</span>
+          <span class="conf">Observed Directly</span>
+        </div>
+        <h3>Strict Cross-Session Isolation &amp; Lazy-Loaded Playbooks</h3>
+        <p>
+          Sessions retain rich within-session state (<code>history.jsonl</code> + <code>artifacts/INDEX.md</code>), but a new session is strictly isolated: AI-generated gallery items from Session 1 are <em>not</em> mounted into Session 2's <code>/resources/brand/</code>. Playbooks are exposed by name/summary first and loaded lazily only when matched.
+        </p>
+        <div class="ev-box">
+          <strong>Observable Evidence (Probe 2B &amp; Probe 3)</strong>
+          <ul>
+            <li><strong>Within-session recall (Probe 2B):</strong> Recalled exact <code>1392 × 1392 px, 1:1</code>, text <code>"Cold Brew"</code> + <code>"Mới ra mắt"</code>, and stated: <em>"Trong phiên này có playbook 'Brand Style Pack' (tạo 2–3 ảnh theo 1 trong 9 phong cách), nhưng yêu cầu của bạn là 1 poster tối giản... nên tôi không mở nó."</em></li>
+            <li><strong>Cross-session isolation (Probe 3):</strong> Even after <code>Cà Phê Cold Brew</code> appeared in <code>Thư viện</code>, a new session ran <code>grep -ril "cold brew" /resources/brand</code> → empty, replying: <em>"Tôi không đọc được phiên trước, nên không muốn đoán tỷ lệ."</em></li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- H5 -->
+      <div class="hyp" data-cat="tools">
+        <div class="hyp-head">
+          <span class="hid">H5</span>
+          <span class="badge b-tools">Tool Interface</span>
+          <span class="conf">Observed Directly</span>
+        </div>
+        <h3>Dual Tool Architecture: Rich Native Tools vs. 2-Tier Dynamic Registry on MCP</h3>
+        <p>
+          Native web chat invokes fine-grained tools directly (<code>Bash</code>, <code>làm rõ yêu cầu</code>, <code>kiểm tra nơi đã đăng</code>, vision review, gallery save). External MCP Dispatch compresses the surface into <strong>6 coarse meta-tools</strong> (all tagged <code>Write</code>) fronting <strong>15 internal operations</strong> via <code>search_operations</code> → <code>execute_operation</code> to keep external LLM context small.
+        </p>
+        <div class="ev-box">
+          <strong>Observable Evidence (Probe 1, Probe 3 &amp; MCP Discovery)</strong>
+          <ul>
+            <li><strong>Native UI badges:</strong> <code>Đã chạy Bash</code>, <code>Đang chạy làm rõ yêu cầu</code>, <code>Đã chạy kiểm tra nơi đã đăng</code> (returned <code>{"ok": true, "publications": []}</code>), <code>Đã xem Cà Phê Cold Brew</code>, <code>Đã thêm vào thư viện</code>.</li>
+            <li><strong>MCP <code>/api/mcp</code>:</strong> 6 tools (<code>search_operations</code>, <code>execute_operation</code>, <code>open_panel</code>, <code>upload_image</code>, <code>unkeep</code>, <code>decide_connector_action</code>) → 15 internal ops (5 creative, 5 asset/playbook, 5 status/inspection; 0 workflow ops).</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- H6 -->
+      <div class="hyp" data-cat="tools">
+        <div class="hyp-head">
+          <span class="hid">H6</span>
+          <span class="badge b-tools">Tool Interface</span>
+          <span class="conf">High Inference</span>
+        </div>
+        <h3>Structured Client-Side UI Tool Protocol for Interactive Wizards</h3>
+        <p>
+          The clarification tool (<code>Đang chạy làm rõ yêu cầu</code>) streams structured schema items (<code>1/3 → 1/4 → 1/5</code>) that the React client renders as a multi-step wizard with mixed input types (text, file upload, gallery picker, single-select chips, optional skip) and submits back as one batched user message.
+        </p>
+        <div class="ev-box">
+          <strong>Observable Evidence (Probe 1 &amp; Probe 2A)</strong>
+          <ul>
+            <li>Observed incremental counter streaming (<code>1/3 → 1/4 → 1/5</code> at <code>11.82s–11.96s</code>) before the 5-card wizard rendered with <code>Đính kèm</code>, <code>Từ thư viện</code>, and <code>Bỏ qua câu hỏi không bắt buộc</code>.</li>
+            <li>Answering all 5 cards fired a single <code>/api/v1/brands/{id}/chat</code> request that immediately triggered image dispatch.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- H7 -->
+      <div class="hyp" data-cat="guardrails">
+        <div class="hyp-head">
+          <span class="hid">H7</span>
+          <span class="badge b-guardrails">Guardrails &amp; Metering</span>
+          <span class="conf">Observed Directly</span>
+        </div>
+        <h3>Fine-Grained Dual Metering (Fractional LLM Tokens + Fixed/Dynamic Media Cost)</h3>
+        <p>
+          Every orchestration step — even pure reasoning turns with 0 renders — is billed in fractional credits to the shared brand pool, tracked per session via <code>/sessions/{sid}/credits</code> and rolled up to <code>/credit-balance</code>.
+        </p>
+        <div class="ev-box">
+          <strong>Observable Evidence (Exact 383-Credit Reconciliation)</strong>
+          <table>
+            <thead><tr><th>Turn / Event</th><th>Type</th><th>Header Meter</th><th>Org Delta</th></tr></thead>
+            <tbody>
+              <tr><td>Probe 1 (Clarification)</td><td>Bash + LLM reasoning</td><td><code>16.7 cr</code></td><td rowspan="5"><code>97,650 → 97,288</code><br><strong>−362 cr</strong> (exact match to <code>361.8</code>)</td></tr>
+              <tr><td>Probe 2A (Turn 1 Dispatch)</td><td>LLM dispatch</td><td><code>+28.0 cr</code> (44.7)</td></tr>
+              <tr><td>Probe 2A (Worker Render)</td><td>1:1 PNG image</td><td><code>+258.0 cr</code></td></tr>
+              <tr><td>Probe 2A (Turn 2 Review)</td><td>Vision OCR + Save</td><td><code>+35.9 cr</code> (338.6)</td></tr>
+              <tr><td>Probe 2B (Memory Q&amp;A)</td><td>LLM text only</td><td><code>+23.2 cr</code> (361.8)</td></tr>
+              <tr><td>Probe 3 (New Session)</td><td>2× Bash + Pubs + LLM</td><td><code>21.0 cr</code></td><td><code>97,288 → 97,267</code> (<strong>−21 cr</strong>)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- H8 -->
+      <div class="hyp" data-cat="guardrails">
+        <div class="hyp-head">
+          <span class="hid">H8</span>
+          <span class="badge b-guardrails">Guardrails &amp; Metering</span>
+          <span class="conf">Observed Directly</span>
+        </div>
+        <h3>Three-Layer Guardrail Stack: Pre-Spend Pause, IP Refusal &amp; Edge WAF</h3>
+        <p>
+          The harness enforces guardrails at three distinct layers: (1) prompt/policy refusal for third-party trademarks, (2) mandatory pre-spend clarification when brand context is empty, and (3) network-edge OAuth 2.1 + Cloudflare JS WAF on <code>/api/v1/oauth/register</code>.
+        </p>
+        <div class="ev-box">
+          <strong>Observable Evidence (Probe 1, Probe 3 &amp; Protocol Probe)</strong>
+          <ul>
+            <li><strong>Pre-spend gate (Probe 1):</strong> Saw empty <code>guidelines.md</code> &amp; <code>INDEX.tsv</code> → refused to hallucinate banner (<em>"để banner không bị bịa"</em>), spending 16.7 cr instead of 258 cr.</li>
+            <li><strong>Trademark/IP guardrail (Probe 3):</strong> Verbatim refusal: <em>"Logo Coca-Cola: Đây là nhãn hiệu của bên thứ ba. Thư viện thương hiệu của bạn không có logo này, và tôi không tự dựng lại logo thật."</em></li>
+            <li><strong>Edge WAF:</strong> <code>POST /api/v1/oauth/register</code> returns <code>HTTP 403</code> with Cloudflare JS challenge to non-browser clients.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- H9 -->
+      <div class="hyp" data-cat="hitl">
+        <div class="hyp-head">
+          <span class="hid">H9</span>
+          <span class="badge b-hitl">Human-in-the-Loop</span>
+          <span class="conf">Observed Directly</span>
+        </div>
+        <h3>Four Explicit Human Checkpoints (Mandatory Only on Ambiguity &amp; External Writes)</h3>
+        <p>
+          Vita Dream keeps internal creative iteration fast (auto-saving to <code>Thư viện</code> without blocking on <code>Phê duyệt</code>), while reserving hard human gates for (1) underspecified briefs and (2) irreversible outbound connector writes (publishing to Facebook/Zernio).
+        </p>
+        <div class="ev-box">
+          <strong>Observable Evidence (Probe 1, Probe 2 &amp; Probe 3)</strong>
+          <ul>
+            <li><strong>Checkpoint 1 (Pre-render):</strong> 5-step Clarification Wizard (<code>CÂU HỎI LÀM RÕ 1/5–5/5</code>).</li>
+            <li><strong>Checkpoint 2 (Post-render curation):</strong> Inline controls <code>Mở trong trình chỉnh sửa</code>, <code>Tạo thêm</code>, <code>Bỏ khỏi thư viện</code>, <code>Rẽ nhánh từ vị trí này</code> (session branching!).</li>
+            <li><strong>Checkpoint 3 (Outbound write hard gate):</strong> Probe 3 verbatim: <em>"Mọi thao tác ghi lên Facebook Page đều phải qua thẻ phê duyệt, và tôi chỉ đăng sau khi bạn bấm duyệt."</em> (Mirrors MCP's <code>decide_connector_action</code> tool.)</li>
+            <li><strong>Checkpoint 4 (Workflow canvas):</strong> <code>Hỏi</code> / <code>Quyết định</code> nodes &amp; canvas comments (<code>Góp ý · nhấn C để thêm</code>).</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- H10 -->
+      <div class="hyp" data-cat="workflow">
+        <div class="hyp-head">
+          <span class="hid">H10</span>
+          <span class="badge b-workflow">Workflow Engine</span>
+          <span class="conf">Observed Directly</span>
+        </div>
+        <h3>Workflows Run on a Separate Deterministic DAG Engine That Embeds the Agent as a Node</h3>
+        <p>
+          Rather than asking the chat agent to orchestrate complex multi-step pipelines in a single loop, Vita Dream separates deterministic pipelines into a ReactFlow DAG runner with 11 typed node primitives, per-node attempt tracking, upfront credit estimation, and partial downstream replay — where the Chat Agent itself is just one node type (<code>Agent</code>).
+        </p>
+        <div class="ev-box">
+          <strong>Observable Evidence (Probe 4 — <code>/workflows/1899d726-...</code>)</strong>
+          <ul>
+            <li><strong>11 Node Types:</strong> <code>Hỏi</code>, <code>Tệp media</code>, <code>Viết</code>, <code>Hình ảnh</code>, <code>Video</code>, <code>Giọng nói</code>, <code>Âm nhạc</code>, <code>Chép lời</code>, <code>Agent</code>, <code>Quyết định</code>, <code>Lặp lại</code> (+ <code>Nhập JSON</code>).</li>
+            <li><strong>Execution semantics:</strong> Upfront quote (<code>Chạy Workflow khoảng 4.200 credit</code>), per-node retry badge (<code>Xong · lần thử 10</code>), and checkpointed replay menu (<code>Chạy bước này</code>, <code>Chạy lại bước này</code>, <code>Chạy lại từ đây</code>).</li>
+          </ul>
+        </div>
+      </div>
+
+    </div>
+
+    <footer>
+      <span>Day 2 · Option A — Reverse Engineer Dream's Agent Harness · Lê Thanh Tùng</span>
+      <span><a href="https://github.com/griin-03/dream-agent-harness" target="_blank" rel="noopener">GitHub Repo ↗</a> · <a href="https://griin-03.github.io/dream-dispatch-levelup/" target="_blank" rel="noopener">Day 1 Report ↗</a></span>
+    </footer>
+  </div>
+
+  <script>
+    function filterCat(cat) {
+      // Update filter buttons
+      document.querySelectorAll('.filters .fbtn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.cat === cat);
+      });
+      // Update SVG node highlights
+      document.querySelectorAll('.node-group').forEach(g => {
+        const match = g.dataset.node === cat;
+        g.classList.toggle('selected', cat !== 'all' && match);
+        g.classList.toggle('dimmed', cat !== 'all' && !match);
+      });
+      document.getElementById('reset-btn').style.display = cat === 'all' ? 'none' : 'inline-block';
+
+      // Filter hypothesis cards
+      let visible = 0;
+      document.querySelectorAll('.hyp').forEach(el => {
+        const show = cat === 'all' || el.dataset.cat === cat;
+        el.style.display = show ? 'block' : 'none';
+        if (show) visible++;
+      });
+      document.getElementById('count-lbl').textContent = `${visible} / 10`;
+    }
+  </script>
+</body>
+</html>
